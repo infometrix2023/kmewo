@@ -115,10 +115,15 @@ export function HeroSection() {
                   {metrics.slice(0, 4).map((m, idx) => (
                     <div key={idx} className="px-2 sm:px-3.5 py-0.5 flex flex-col items-center justify-center">
                       <div className="h-7 sm:h-8 flex items-center justify-center mb-1">
-                        <img
-                          src={m.icon || (idx === 0 ? "/icons/icon-members.png" : idx === 1 ? "/icons/icon-families.png" : idx === 2 ? "/icons/icon-programs.png" : "/icons/icon-contributions.png")}
-                          alt={m.label}
-                          className="h-6 sm:h-7 w-auto object-contain"
+                        <div
+                          role="img"
+                          aria-label={m.label}
+                          className="w-7 h-7 sm:w-8 sm:h-8 bg-no-repeat"
+                          style={{
+                            backgroundImage: "url('/home-icons.png')",
+                            backgroundSize: "400% auto",
+                            backgroundPosition: `${idx * 33.333}% 50%`,
+                          }}
                         />
                       </div>
                       <span className="text-sm sm:text-base lg:text-[17px] font-black text-slate-900 leading-tight">
