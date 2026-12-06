@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 
@@ -87,29 +88,73 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, installment: updated });
     }
 
-    // 3. Admin confirmation
-    if (action === "confirm_payment") {
-      const { installmentId, adminName } = body;
-      const updated = await prisma.paymentInstallment.update({
-        where: { id: installmentId },
-        data: {
-          status: "ADMIN_CONFIRMED",
-          adminConfirmedAt: `${new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} by ${adminName || "Central Admin"}`,
-        },
+    if (action === "confirm_payment" || action === "cancel_payment_approval") {
+      const { installmentId, adminName, adminId, password, approvalVersion } = body;
+      const isCancellation = action === "cancel_payment_approval";
+      if (typeof installmentId !== "string" || !installmentId) {
+        return NextResponse.json({ success: false, error: "An installment is required." }, { status: 400 });
+      }
+
+      let performedBy = typeof adminName === "string" && adminName ? adminName : "Central Admin";
+      if (isCancellation) {
+        if (typeof adminId !== "string" || typeof password !== "string") {
+          return NextResponse.json({ success: false, error: "Enter your admin password." }, { status: 400 });
+        }
+        const admin = await prisma.user.findUnique({ where: { id: adminId } });
+        if (!admin || admin.role !== "ADMIN" || admin.password !== password.trim()) {
+          return NextResponse.json({ success: false, error: "The admin password could not be verified." }, { status: 403 });
+        }
+        performedBy = admin.name;
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const payment = await tx.paymentInstallment.findUnique({ where: { id: installmentId } });
+        if (!payment) return null;
+
+        const approvalAuditId = (version: Date, previousStatus: string) =>
+          `AUD-CONFIRM-${payment.id}-${version.getTime()}-${previousStatus}`;
+        let status = "ADMIN_CONFIRMED";
+        let adminConfirmedAt: string | null = `${new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} by ${performedBy}`;
+        if (isCancellation) {
+          if (payment.status !== "ADMIN_CONFIRMED" || payment.updatedAt.toISOString() !== approvalVersion) return null;
+
+          // The confirmation audit ID records the exact prior stage without a schema change.
+          const memberApproval = await tx.auditLog.findUnique({
+            where: { id: approvalAuditId(payment.updatedAt, "MEMBER_APPROVED") },
+            select: { id: true },
+          });
+          status = memberApproval ? "MEMBER_APPROVED" : "ASSOCIATE_VERIFIED";
+          adminConfirmedAt = null;
+        } else if (payment.status !== "MEMBER_APPROVED" && payment.status !== "ASSOCIATE_VERIFIED") {
+          return null;
+        }
+
+        const changed = await tx.paymentInstallment.updateMany({
+          where: { id: installmentId, status: payment.status, updatedAt: payment.updatedAt },
+          data: { status, adminConfirmedAt },
+        });
+        if (changed.count === 0) return null;
+
+        const installment = await tx.paymentInstallment.findUniqueOrThrow({ where: { id: installmentId } });
+        await tx.auditLog.create({
+          data: {
+            id: isCancellation ? `AUD-${randomUUID()}` : approvalAuditId(installment.updatedAt, payment.status),
+            timestamp: "Just now",
+            action: isCancellation ? "Admin Canceled Payment Approval" : "Admin Final Confirmation",
+            performedBy,
+            target: `Installment #${installment.installmentNo} for ${installment.memberName}`,
+            statusBadge: status,
+          },
+        });
+        return installment;
       });
 
-      // Add audit log
-      await prisma.auditLog.create({
-        data: {
-          id: `AUD-${Date.now()}`,
-          timestamp: "Just now",
-          action: "Admin Final Confirmation",
-          performedBy: `${adminName || "Admin"}`,
-          target: `Installment #${updated.installmentNo} for ${updated.memberName}`,
-          statusBadge: "ADMIN_CONFIRMED",
-        },
-      });
-
+      if (!updated) {
+        return NextResponse.json(
+          { success: false, error: "This installment changed or is no longer eligible. Review its current status and try again." },
+          { status: 409 }
+        );
+      }
       return NextResponse.json({ success: true, installment: updated });
     }
 

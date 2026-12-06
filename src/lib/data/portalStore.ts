@@ -147,44 +147,30 @@ export function usePortalData() {
     }
   };
 
-  // Confirm payment by admin
-  const confirmPayment = async (installmentId: string, adminName: string) => {
-    const confirmedTimestamp = `${new Date().toLocaleDateString("en-IN", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    })} by ${adminName}`;
-
-    setInstallments((prev) =>
-      prev.map((inst) =>
-        inst.id === installmentId
-          ? {
-            ...inst,
-            status: "ADMIN_CONFIRMED",
-            adminConfirmedAt: confirmedTimestamp,
-          }
-          : inst
-      )
-    );
-
+  const updatePaymentApproval = async (
+    installmentId: string,
+    action: "confirm_payment" | "cancel_payment_approval",
+    details: { adminName: string } | { adminId: string; password: string; approvalVersion: string },
+  ): Promise<{ success: boolean; error?: string }> => {
     try {
       const res = await fetch("/api/portal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "confirm_payment",
-          installmentId,
-          adminName,
-        }),
+        body: JSON.stringify({ action, installmentId, ...details }),
       });
       const data = await res.json();
       if (data.success) {
+        setInstallments((previous) =>
+          previous.map((installment) => installment.id === installmentId ? data.installment : installment)
+        );
         window.dispatchEvent(new Event("kmew-portal-updated"));
+      } else if (res.status === 409) {
+        await fetchPortalData();
       }
       return data;
-    } catch (e) {
-      console.error("Confirm payment error:", e);
-      return { success: false };
+    } catch (error) {
+      console.error("Payment approval update failed:", error);
+      return { success: false, error: "Could not update the payment approval. Try again." };
     }
   };
 
@@ -309,7 +295,7 @@ export function usePortalData() {
     fetchPortalData,
     submitPayment,
     verifyPayment,
-    confirmPayment,
+    updatePaymentApproval,
     assignAssociate,
     approveReceipt,
     recordCashCollection,

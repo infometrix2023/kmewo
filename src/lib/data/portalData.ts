@@ -22,7 +22,8 @@ export interface PaymentInstallment {
   receiptUrl?: string;
   remarks?: string;
   associateVerifiedAt?: string;
-  adminConfirmedAt?: string;
+  adminConfirmedAt?: string | null;
+  updatedAt?: string;
 }
 
 export interface MemberRecord {

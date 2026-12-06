@@ -30,6 +30,7 @@ import {
   Dialog,
   DialogContent,
   DialogHeader,
+  DialogFooter,
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
@@ -59,7 +60,6 @@ import {
   Shield,
   Users,
   CreditCard,
-  CheckCircle2,
   Clock,
   Search,
   Check,
@@ -143,7 +143,7 @@ export default function AdminPortalPage() {
     associates,
     installments,
     auditLogs,
-    confirmPayment,
+    updatePaymentApproval,
     assignAssociate,
     addAuditLog,
   } = usePortalData();
@@ -156,10 +156,39 @@ export default function AdminPortalPage() {
   const [selectedMember, setSelectedMember] = useState<MemberRecord | null>(null);
   const [chosenAssociateId, setChosenAssociateId] = useState("");
 
-  // 1-Click Admin Final Confirmation (🔴 RED)
-  const handleAdminConfirmPayment = (instId: string) => {
-    const adminName = currentUser?.name || "Rajeshwar Sharma";
-    confirmPayment(instId, adminName);
+  const [approvalToCancel, setApprovalToCancel] = useState<PaymentInstallment | null>(null);
+  const [pendingPaymentId, setPendingPaymentId] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState("");
+  const [cancellationError, setCancellationError] = useState("");
+
+  const handleAdminConfirmPayment = async (installmentId: string) => {
+    setPendingPaymentId(installmentId);
+    setPaymentError("");
+    const result = await updatePaymentApproval(installmentId, "confirm_payment", {
+      adminName: currentUser?.name || "Central Admin",
+    });
+    setPendingPaymentId(null);
+    if (!result.success) setPaymentError(result.error || "Could not confirm the payment.");
+  };
+
+  const handleCancelApproval = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!approvalToCancel?.updatedAt || !currentUser || pendingPaymentId) return;
+
+    const password = String(new FormData(event.currentTarget).get("password") || "");
+    setCancellationError("");
+    setPendingPaymentId(approvalToCancel.id);
+    const result = await updatePaymentApproval(approvalToCancel.id, "cancel_payment_approval", {
+      adminId: currentUser.id,
+      password,
+      approvalVersion: approvalToCancel.updatedAt,
+    });
+    setPendingPaymentId(null);
+    if (result.success) {
+      setApprovalToCancel(null);
+    } else {
+      setCancellationError(result.error || "Could not cancel the payment approval.");
+    }
   };
 
   // Open Assign Associate Modal
@@ -470,6 +499,7 @@ export default function AdminPortalPage() {
                 </CardHeader>
 
                 <CardContent className="pt-4">
+                  {paymentError && <p role="alert" className="mb-3 text-sm text-destructive">{paymentError}</p>}
                   <div className="rounded-xl border border-slate-200 overflow-hidden">
                     <Table>
                       <TableHeader className="bg-slate-50/80">
@@ -530,6 +560,7 @@ export default function AdminPortalPage() {
                                   <Button
                                     type="button"
                                     size="sm"
+                                    disabled={pendingPaymentId !== null}
                                     onClick={() => handleAdminConfirmPayment(inst.id)}
                                     className="h-8 px-3 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs gap-1.5 ml-auto"
                                     title="Perform final administrative check and seal in ledger"
@@ -540,10 +571,18 @@ export default function AdminPortalPage() {
                                 )}
 
                                 {isConfirmed && (
-                                  <span className="text-xs text-rose-700 font-bold inline-flex items-center gap-1">
-                                    <CheckCircle2 className="size-3.5" />
-                                    Confirmed & Sealed
-                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={!inst.updatedAt || pendingPaymentId !== null}
+                                    onClick={() => {
+                                      setCancellationError("");
+                                      setApprovalToCancel(inst);
+                                    }}
+                                  >
+                                    Cancel Approval
+                                  </Button>
                                 )}
 
                                 {inst.status === "MEMBER_PAID" && (
@@ -803,6 +842,38 @@ export default function AdminPortalPage() {
           </div>
         </main>
       </SidebarInset>
+
+      <Dialog
+        open={approvalToCancel !== null}
+        onOpenChange={(open) => {
+          if (!open && !pendingPaymentId) setApprovalToCancel(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel payment approval?</DialogTitle>
+            <DialogDescription>
+              Installment #{approvalToCancel?.installmentNo} for {approvalToCancel?.memberName}
+              {" will return to the admin review queue. This action only changes the approval status."}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCancelApproval} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-2 text-sm font-medium">
+              Admin password
+              <Input name="password" type="password" autoComplete="current-password" required />
+            </label>
+            {cancellationError && <p role="alert" className="text-sm text-destructive">{cancellationError}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={!!pendingPaymentId} onClick={() => setApprovalToCancel(null)}>
+                Keep Approval
+              </Button>
+              <Button type="submit" variant="destructive" disabled={!!pendingPaymentId}>
+                {pendingPaymentId ? "Canceling…" : "Cancel Approval"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Assign Associate Dialog */}
       <Dialog open={assignModalOpen} onOpenChange={setAssignModalOpen}>
